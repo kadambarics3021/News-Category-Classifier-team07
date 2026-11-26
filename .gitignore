@@ -58,7 +58,6 @@ cover/
 
 # Django stuff:
 *.log
-!data/processed/news_ingestion_audit.log
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
@@ -219,3 +218,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Generated news data — recreate by running the ingestion pipeline
+data/raw/*
+!data/raw/.gitkeep
+
+data/processed/clean_kerala_news.csv
+data/processed/news_ingestion_audit.log
+!data/processed/.gitkeep
