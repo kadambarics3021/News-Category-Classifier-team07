@@ -1,154 +1,316 @@
+import csv
 import pandas as ma
 from pathlib import Path
-from datetime import datetime
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-EXPECTED_COLUMNS = ["title", "summary", "body", "category", "source_key", "published_date"]
+MIN_TEXT_LENGTHS = {"title": 2, "category": 2, "body": 20}
 
-def validate_columns(data):
+
+def read_news_records(path):
     """
-    Check whether the CSV has all the expected columns.
+    Summary:
+        Read news articles line by line and validate required text fields.
+
+    Args:
+        path (str): Path to the raw news CSV file.
+
+    Returns:
+        tuple: A list of valid article dictionaries and a list of rejected
+               article dictionaries with their line numbers and reasons.
+
+    Raises:
+        FileNotFoundError: If the input CSV file does not exist.
+        RuntimeError: If the file cannot be read or parsed.
+        ValueError: If required CSV headers are missing.
     """
-    if data.columns.duplicated().any():
-        raise ValueError("Duplicate columns found in the dataset.")
-    missing_columns = [col for col in EXPECTED_COLUMNS if col not in data.columns]
-    unexpected_columns = [col for col in data.columns if col not in EXPECTED_COLUMNS]
-    print("\nColumn Validation:")
-    print("Missing columns:", missing_columns)
-    print("Unexpected columns:", unexpected_columns)
+    valid_records = []
+    rejected_records = []
 
-    if missing_columns:
-        raise ValueError("Required columns are missing!")
+    try:
+        with open(path, "rb") as csv_file:
 
-    return True
+            def decoded_lines():
+                for raw_line in csv_file:
+                    yield raw_line.decode("utf-8", errors="replace")
 
+            reader = csv.DictReader(decoded_lines())
 
+            if not reader.fieldnames:
+                raise ValueError("CSV file is empty or has no header.")
 
-def load_news(path):
+            required_columns = ["title", "category", "body", "source_key"]
+            missing_columns = [
+                column for column in required_columns
+                if column not in reader.fieldnames
+            ]
+
+            if missing_columns:
+                raise ValueError(
+                    f"Missing required columns: {missing_columns}"
+                )
+
+            for row in reader:
+                line_number = reader.line_num
+                try:
+                    if None in row or any(value is None for value in row.values()):
+                        raise ValueError("Truncated or extra CSV fields found.")
+
+                    if any("\ufffd" in str(value) for value in row.values() if value is not  None):
+                        raise ValueError("Invalid UTF-8 encoding detected.")
+                
+
+                    for column in ["title", "category", "body", "source_key"]:
+                        value = row.get(column, "")
+
+                        if value is None or len(value.strip()) < MIN_TEXT_LENGTHS.get(column, 1):
+                            raise ValueError(
+                                f"Column '{column}' is too short."
+                            )
+                            
+                    row["_line_number"] = line_number
+                    valid_records.append(row)
+
+                except (ValueError, KeyError) as error:
+                    rejected_records.append({
+                        "line_number": line_number,
+                        "reason": str(error),
+                        "record": row
+                    })
+
+    except FileNotFoundError:
+        raise
+    except (OSError, csv.Error) as error:
+        raise RuntimeError(
+            f"Unable to read or parse the news CSV: {error}"
+        ) from error
+
+    return valid_records, rejected_records
+
+def export_curated_news(valid_records, rejected_records):
     """
-    Load Malayalam news articles from a CSV file.
+    Summary:
+        Remove duplicate articles, export unique records, and create an audit log.
+
+    Args:
+        valid_records (list): Valid article dictionaries from Q1.
+        rejected_records (list): Rejected article dictionaries from Q1.
+
+    Returns:
+        tuple: The cleaned CSV path and the audit log path.
+
+    Raises:
+        OSError: If the output files cannot be written.
+        RuntimeError: If the exported CSV is missing or empty.
     """
-    data = ma.read_csv(path, encoding="utf-8")
-    validate_columns(data)
-
-    print("\nDataset Information:")
-    print("dataset Dimensions:", data.shape)
-    print("Columns Names:", data.columns.tolist())
-    print("\nData Types:")
-    print(data.dtypes)
-    print("\nMissing Values:")
-    print(data.isnull().sum())
-
-    dates = data["published_date"].dropna()
-    valid_dates = ma.to_datetime(dates, format="%Y-%m-%d", errors="coerce")
-    invalid_dates = valid_dates.isna().sum()
-    print(f"Date Validation:")
-    print("Valid dates:", valid_dates.notna().sum())
-    print("Invalid dates:", invalid_dates)
-    print("Missing dates:", data["published_date"].isnull().sum())
-
-    if invalid_dates > 0:
-        print("Warning: Invalid publication dates found!")
-    return data
-
-def clean_news(data):
-    """
-    Validate important fields and clean the news dataset.
-    """
-    data = data.copy()
-
-    # Remove rows with missing or empty important fields
-    important_columns = ["title", "body", "category"]
-
-    for col in important_columns:
-        data[col] = data[col].fillna("")
-        data[col] = data[col].str.strip()
-
-    valid_rows = data[
-        (data["title"] != "") &
-        (data["body"] != "") &
-        (data["category"] != "")
-    ]
-
-    invalid_count = len(data) - len(valid_rows)
-
-    # Remove duplicate articles
-    cleaned_data = valid_rows.drop_duplicates(
-        subset=["title", "body"]
-    ).copy()
-
-    duplicate_count = len(valid_rows) - len(cleaned_data)
-
-    # Fill missing publication dates
-    cleaned_data["published_date"] = cleaned_data["published_date"].fillna("Unknown")
-
-    print("\nCleaning Results:")
-    print("Original rows:", len(data))
-    print("Invalid rows:", invalid_count)
-    print("Duplicate rows removed:", duplicate_count)
-    print("Valid rows retained:", len(cleaned_data))
-
-    return cleaned_data  
-
-def save_cleaned_news(cleaned_data, original_data):
     output_dir = Path("data/processed")
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_file = output_dir / "clean_kerala_news.csv"
-    cleaned_data.to_csv(output_file, index=False, encoding="utf-8")
-    important_columns = ["title", "body", "category"]
-    check_data = original_data.copy()
 
-    for col in important_columns:
-        check_data[col] = check_data[col].fillna("").str.strip()
-
-    valid_rows = check_data[
-        (check_data["title"] != "") &
-        (check_data["body"] != "") &
-        (check_data["category"] != "")
-    ]    
-
-    invalid_count = len(check_data) - len(valid_rows)
-    duplicate_count = len(valid_rows) - len(valid_rows.drop_duplicates(
-        subset=["title", "body"]
-    ))
+    clean_file= output_dir / "clean_kerala_news.csv"
     audit_file = output_dir / "news_ingestion_audit.log"
-    with open(audit_file, "a", encoding="utf-8") as log:
-        log.write("\n--------NEWS INGESTION AUDIT--------\n")
-        log.write(f"Date and time: {datetime.now()}\n")
-        log.write(f"Total articles in before cleaning: {len(original_data)}\n")
-        log.write(f"Valid articles before duplicate removal: {len(valid_rows)}\n")
-        log.write(f"Invalid articles removed: {invalid_count}\n")
-        log.write(f"Duplicate articles removed: {duplicate_count}\n")
-        log.write(f"Total articles after cleaning: {len(cleaned_data)}\n")
-        log.write(f"Missing values before cleaning: {original_data.isnull().sum().to_string()}\n")
-        log.write(f"Missing values after cleaning: {cleaned_data.isnull().sum().to_string()}\n")
 
-    print("Cleaned dataset saved successfully!")
-    print("Audit log saved successfully!")    
+    unique_records = []
+    duplicate_records = []
+    seen_articles = set()
+
+    for record in valid_records:
+        article_key = (
+            record["title"].strip(),
+            record["body"].strip()
+        )
+
+        if article_key in seen_articles:
+            duplicate_records.append({
+                "line_number": record["_line_number"],
+                "reason": "Duplicate article: matching title and body.",
+                "record": record
+            })
+        else:
+            seen_articles.add(article_key)
+            unique_records.append(record)
+
+    # Combine invalid and duplicate records for the audit.
+    all_rejected = rejected_records + duplicate_records
+
+    fieldnames = [
+        "source_key",
+        "published_date",
+        "title",
+        "summary",
+        "body",
+        "category"
+    ]
+
+    try:
+        # Export unique articles.
+        with open(clean_file, "w", encoding="utf-8-sig", newline="") as csv_file:
+            writer = csv.DictWriter(
+                csv_file,
+                fieldnames=fieldnames,
+                extrasaction="ignore"
+            )
+            writer.writeheader()
+
+            for record in unique_records:
+                writer.writerow(record)
+
+        # Write a fresh audit log for this execution.
+        with open(audit_file, "w", encoding="utf-8") as log:
+            log.write("========== NEWS INGESTION AUDIT ==========\n")
+            log.write(f"Total raw records: {len(valid_records) + len(rejected_records)}\n")
+            log.write(f"Valid records before duplicate removal: {len(valid_records)}\n")
+            log.write(f"Duplicate records: {len(duplicate_records)}\n")
+            log.write(f"Invalid records: {len(rejected_records)}\n")
+            log.write(f"Unique records exported: {len(unique_records)}\n")
+            log.write(f"Total rejected records: {len(all_rejected)}\n")
+            log.write("\n========== REJECTED RECORD DETAILS ==========\n")
+
+            for item in all_rejected:
+                log.write(
+                    f"Line {item['line_number']}: {item['reason']}\n"
+                )
+
+        # Verify that the output exists and contains data.
+        if not clean_file.exists() or clean_file.stat().st_size == 0:
+            raise RuntimeError("Cleaned CSV was not created correctly.")
+
+        # Verify that every raw record is accounted for.
+        raw_count = len(valid_records) + len(rejected_records)
+
+        assert len(unique_records) + len(all_rejected) == raw_count, (
+            "Record count mismatch after curation."
+        )
+
+    except (OSError, csv.Error) as error:
+        raise OSError(f"Failed to export curated news: {error}") from error
+
+    print("\nQ2 Export Results:")
+    print("Raw records:", raw_count)
+    print("Unique articles exported:", len(unique_records))
+    print("Duplicate articles:", len(duplicate_records))
+    print("Invalid articles:", len(rejected_records))
+    print("Cleaned CSV:", clean_file)
+    print("Audit log:", audit_file)
+
+    return clean_file, audit_file
+
 
 class MalayalamNewsProfiler:
+    """
+    Summary:
+        Profile Malayalam news articles using TF-IDF category centroids.
+
+    Attributes:
+        __path: path to th enew CSV file.
+        __data: Loaded news dataset.
+        __centroids: TF-IDf centroid vectors by category.
+    
+    """
     def __init__(self, path):
-        self.path = path
-        self.data = None
-        self.centroids = None
+        """
+        Summary:
+            Initialize the Malayalam news profiler.
+
+        Args:
+            path (str): Path to the news CSV file.
+
+        Returns:
+            None.
+        """
+        self.__path = path
+        self.__data = None
+        self.__centroids = None
 
     def load_from_csv(self):
-        self.data = ma.read_csv(self.path, encoding="utf-8")
-        return self .data
+        """
+        Summary:
+            Load news articles from the configured CSV file.
+            
+        Args:
+            None.
+        
+        Returns:
+            Dataframe: A copy of the loaded news dataset.
+                        
+        Raises:
+            RuntimeError: If the CSV file cannot be loaded.
+        """
+        try:
+            self.__data = ma.read_csv(self.__path, encoding="utf-8")
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            raise RuntimeError(f"Failed to load CSV: {error}") from error
+
+        return self.__data.copy()
+
+    def compute_tfidf_centroids(self, min_df=10):
+        """
+        Summary:
+            Compute average TF-IDF vectors for each news category.
+        
+        Args:
+            min_df (int): Minimum document frequency for TF-IDF terms.
+
+        Returns:
+            dict: A dictionary mapping each category to its centroid vector.
+
+        Raises:
+            ValueError: If min_df is less than 1.
+            RuntimeError: If dataset has not been loaded.        
+        """
+        if min_df < 1:
+            raise ValueError("min_df must be at least 1.")
+
+        if self.__data is None:
+            raise RuntimeError("Load data before computing centroids.")
+
+        vectorizer = TfidfVectorizer(min_df=min_df)
+        matrix = vectorizer.fit_transform(self.__data["body"].fillna(""))
+
+        self.__centroids = {
+            category: matrix[indices].mean(axis=0).A1
+            for category, indices in self.__data.groupby("category").indices.items()
+        }
+
+        return {key: value.copy() for key, value in self.__centroids.items()}
+
+    def summary_report(self):
+        """
+        Summary:
+            generate a report of the news profiling results.
+            
+        Args:
+            None.
+            
+        Returns:
+            str: A summary of article and category counts.
+
+        Raises:
+            RuntimeError: If data is not loaded or centroids have not been computed.
+        """
+        if self.__data is None or self.__centroids is None:
+            raise RuntimeError("Load data and compute centroids first.")
+
+        return (
+            f"Total articles: {len(self.__data)}\n"
+            f"Total categories: {len(self.__centroids)}\n"
+            f"Categories: {list(self.__centroids.keys())}"
+        )
         
 
 
-
-
 if __name__ == "__main__":
-    news = load_news("data/raw/kerala_malayalam_news_supervised.csv")
-    cleaned_news = clean_news(news)
-    save_cleaned_news(cleaned_news, news)
-    print("Loaded news articles:", len(news))
-    print("Cleaned news articles:", len(cleaned_news))
-    print("Missing values after cleaning:", cleaned_news.isnull().sum())
-    print("Missing dates row:")
-    print(news[news["published_date"].isnull()])
-    profiler = MalayalamNewsProfiler("data/raw/kerala_malayalam_news_supervised.csv")
-    loaded_data = profiler.load_from_csv()
-    print("Profiler loaded articles:", len(loaded_data))
+    raw_path = "data/raw/kerala_malayalam_news_supervised.csv"
+
+    valid, rejected = read_news_records(raw_path)
+
+    print("\nQ1 Validation Results:")
+    print("Valid records:", len(valid))
+    print("Rejected records:", len(rejected))
+
+    clean_file, audit_file = export_curated_news(valid, rejected)
+
+    profiler = MalayalamNewsProfiler(clean_file)
+    profiler.load_from_csv()
+    profiler.compute_tfidf_centroids(min_df=10)
+
+    print("\nQ3 Profiler Results:")
+    print(profiler.summary_report())
