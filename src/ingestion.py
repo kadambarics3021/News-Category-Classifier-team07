@@ -61,8 +61,11 @@ def read_news_records(path):
                     f"Missing required columns: {missing_columns}"
                 )
 
+            previous_line_num = reader.line_num
+
             for row in reader:
-                line_number = physical_line_numbers[reader.line_num - 1]
+                line_number = physical_line_numbers[previous_line_num]
+                previous_line_num = reader.line_num
                 try:
                     if None in row or any(value is None for value in row.values()):
                         raise ValueError("Truncated or extra CSV fields found.")
@@ -167,6 +170,7 @@ def export_curated_news(valid_records, rejected_records, output_dir="data/proces
         # Write a fresh audit log for this execution.
         with open(audit_file, "w", encoding="utf-8") as log:
             log.write("========== NEWS INGESTION AUDIT ==========\n")
+            log.write("Line numbers refer to the starting physical line of each CSV record.\n" "Multiline records are identified by their first line.\n")
             log.write(f"Total raw records: {len(valid_records) + len(rejected_records)}\n")
             log.write(f"Valid records before duplicate removal: {len(valid_records)}\n")
             log.write(f"Duplicate records: {len(duplicate_records)}\n")
