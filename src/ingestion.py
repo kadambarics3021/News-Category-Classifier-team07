@@ -2,6 +2,7 @@ import csv
 import pandas as ma
 from pathlib import Path
 from sklearn.feature_extraction.text import TfidfVectorizer
+import re
 
 MIN_TEXT_LENGTHS = {"title": 2, "category": 2, "body": 20}
 
@@ -29,9 +30,20 @@ def read_news_records(path):
     try:
         with open(path, "rb") as csv_file:
 
+            physical_line_numbers = []
             def decoded_lines():
-                for raw_line in csv_file:
-                    yield raw_line.decode("utf-8", errors="replace")
+                for line_number, raw_line in enumerate(csv_file, start=1):
+                    try:
+                        decoded = raw_line.decode("utf-8", errors="strict")
+                    except UnicodeDecodeError as error:
+                        rejected_records.append({
+                            "line_number": line_number,
+                            "reason": f"Invalid UTF-8 encoding: {error}",
+                            "record": {}
+                        })
+                        continue  
+                    physical_line_numbers.append(line_number)  
+                    yield decoded
 
             reader = csv.DictReader(decoded_lines())
 
@@ -50,15 +62,14 @@ def read_news_records(path):
                 )
 
             for row in reader:
-                line_number = reader.line_num
+                line_number = physical_line_numbers[reader.line_num - 1]
                 try:
                     if None in row or any(value is None for value in row.values()):
                         raise ValueError("Truncated or extra CSV fields found.")
 
-                    if any("\ufffd" in str(value) for value in row.values() if value is not  None):
-                        raise ValueError("Invalid UTF-8 encoding detected.")
-                
-
+                    if any("\ufffd" in str(value) for value in row.values() if value is not None):
+                        raise ValueError("Replacement character found in source text.")
+                    
                     for column in ["title", "category", "body", "source_key"]:
                         value = row.get(column, "")
 
@@ -86,7 +97,7 @@ def read_news_records(path):
 
     return valid_records, rejected_records
 
-def export_curated_news(valid_records, rejected_records):
+def export_curated_news(valid_records, rejected_records, output_dir="data/processed"):
     """
     Summary:
         Remove duplicate articles, export unique records, and create an audit log.
@@ -102,7 +113,7 @@ def export_curated_news(valid_records, rejected_records):
         OSError: If the output files cannot be written.
         RuntimeError: If the exported CSV is missing or empty.
     """
-    output_dir = Path("data/processed")
+    output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     clean_file= output_dir / "clean_kerala_news.csv"
@@ -165,9 +176,15 @@ def export_curated_news(valid_records, rejected_records):
             log.write("\n========== REJECTED RECORD DETAILS ==========\n")
 
             for item in all_rejected:
+                record = item.get("record", {})
+
+                source_key = record.get("source_key", "Unavailable")
+                title = record.get("title", "Unavailable")
+
                 log.write(
-                    f"Line {item['line_number']}: {item['reason']}\n"
-                )
+                    f"Line: {item['line_number']}\n" f"Source Key: {source_key}\n" f"Title: {title}\n"
+                    f"Reason: {item['reason']}\n" f"{'-' * 50}\n")
+                
 
         # Verify that the output exists and contains data.
         if not clean_file.exists() or clean_file.stat().st_size == 0:
@@ -193,6 +210,9 @@ def export_curated_news(valid_records, rejected_records):
 
     return clean_file, audit_file
 
+def malayalam_tokenizer(text):
+    """Extract complete Malayalam words from text."""
+    return re.findall(r'[\u0D00-\u0D7F]+', text)
 
 class MalayalamNewsProfiler:
     """
@@ -262,7 +282,7 @@ class MalayalamNewsProfiler:
         if self.__data is None:
             raise RuntimeError("Load data before computing centroids.")
 
-        vectorizer = TfidfVectorizer(min_df=min_df)
+        vectorizer = TfidfVectorizer(tokenizer=malayalam_tokenizer, token_pattern=None, min_df=min_df)
         matrix = vectorizer.fit_transform(self.__data["body"].fillna(""))
 
         self.__centroids = {
@@ -314,3 +334,4 @@ if __name__ == "__main__":
 
     print("\nQ3 Profiler Results:")
     print(profiler.summary_report())
+    
