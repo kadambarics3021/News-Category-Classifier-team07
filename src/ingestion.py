@@ -274,8 +274,10 @@ class MalayalamNewsProfiler:
             min_df (int): Minimum document frequency for TF-IDF terms.
 
         Returns:
-            dict: A dictionary mapping each category to its centroid vector.
-
+            dict: Contains:
+                - centroids: Dictionary mapping category names to TF-IDF centroid arrays.
+                - vocabulary: NumPy array of feature names in TF-IDF column order.
+                
         Raises:
             ValueError: If min_df is less than 1.
             RuntimeError: If dataset has not been loaded.        
@@ -294,7 +296,9 @@ class MalayalamNewsProfiler:
             for category, indices in self.__data.groupby("category").indices.items()
         }
 
-        return {key: value.copy() for key, value in self.__centroids.items()}
+        vocabulary = vectorizer.get_feature_names_out()
+
+        return {"centroids": {key: value.copy() for key, value in self.__centroids.items()}, "vocabulary": vocabulary.copy()}
 
     def summary_report(self):
         """
