@@ -5,8 +5,19 @@ import unicodedata
 
 def calculate_tfidf_numpy(df, text_column='body', max_features=500):
 
-    documents = df[text_column].fillna("").astype(str)
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("Input must be a pandas DataFrame")
 
+    if df.empty:
+        raise ValueError("DataFrame cannot be empty")
+
+    if text_column not in df.columns:
+        raise KeyError(f"Column '{text_column}' not found")
+
+    if not isinstance(max_features, int) or isinstance(max_features, bool) or max_features <= 0:
+        raise ValueError("max_features must be a positive integer")
+
+    documents = df[text_column].fillna("").astype(str)
     word_counts = []
     document_frequency = {}
     total_frequency = {}
@@ -45,6 +56,9 @@ def calculate_tfidf_numpy(df, text_column='body', max_features=500):
         key=lambda word: total_frequency[word],
         reverse=True
     )[:max_features]
+
+    if len(vocabulary) == 0:
+        raise ValueError("No valid words found in the documents")
 
     word_index = {}
 
@@ -99,11 +113,69 @@ def calculate_tfidf_numpy(df, text_column='body', max_features=500):
 
     return tf_matrix, idf_array, vocabulary, verified
 
+def calculate_idf_numpy(df, text_column='body', max_features=500):
+
+        documents = df[text_column].fillna("").astype(str)
+
+        document_frequency = {}
+        total_frequency = {}
+
+        for text in documents:
+
+            text = unicodedata.normalize('NFC', text.lower())
+
+            text = (
+                text.replace('\u200b', '')
+                    .replace('\ufeff', '')
+                    .replace('\u200e', '')
+                    .replace('\u2060', '')
+                    .replace('\u00ad', '')
+            )
+
+            words = re.findall(
+                r'[\u0D00-\u0D7F\u200C\u200D]+|[a-zA-Z0-9]+',
+                text
+            )
+
+            counts = {}
+
+            for word in words:
+                counts[word] = counts.get(word, 0) + 1
+                total_frequency[word] = total_frequency.get(word, 0) + 1
+
+            for word in counts:
+                document_frequency[word] = document_frequency.get(word, 0) + 1
+
+        vocabulary = sorted(
+            total_frequency,
+            key=lambda word: total_frequency[word],
+            reverse=True
+        )[:max_features]
+
+        idf_array = np.zeros(len(vocabulary), dtype=np.float32)
+
+        for i, word in enumerate(vocabulary):
+            idf_array[i] = np.log(
+                len(documents) / document_frequency[word]
+            )
+
+        expected_idf = np.zeros(len(vocabulary))
+
+        for i, word in enumerate(vocabulary):
+            expected_idf[i] = np.log(
+                len(documents) / document_frequency[word]
+            )
+
+        verified = np.allclose(idf_array, expected_idf)
+
+        return idf_array, vocabulary, verified
+        
+
 
 
 def analyze_high_idf_tokens(df, text_column='body', category_column='category'):
 
-    tfidf, idf, vocabulary, verified = calculate_tfidf_numpy(df)
+    idf, vocabulary, verified = calculate_idf_numpy(df)
 
     average_idf = np.mean(idf)
     std_idf = np.std(idf)
@@ -116,7 +188,7 @@ def analyze_high_idf_tokens(df, text_column='body', category_column='category'):
 
     high_idf_set = set(high_idf_words)
 
-    categories = ['politics', 'business', 'sports']
+    categories = df[category_column].dropna().unique()
 
     category_vocabularies = {}
 
@@ -150,10 +222,10 @@ def analyze_high_idf_tokens(df, text_column='body', category_column='category'):
 
         category_vocabularies[category] = words_set
 
-    similarity = np.zeros((3, 3))
+    similarity = np.zeros((len(categories), len(categories)))
 
-    for i in range(3):
-        for j in range(3):
+    for i in range(len(categories)):
+        for j in range(len(categories)):
 
             words_a = category_vocabularies[categories[i]]
             words_b = category_vocabularies[categories[j]]
