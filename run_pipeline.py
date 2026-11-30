@@ -15,7 +15,13 @@ from src.ingestion import (
 from src.visualizer import (
     plotkp,
     plot_wordcount_boxplot,
+    plot_jaccard_heatmap,
     dashboard
+)
+
+from src.analyzer import (
+    analyze_high_idf_tokens,
+    rank_category_keywords
 )
 
 
@@ -39,6 +45,7 @@ def main():
 
     output_dir.mkdir(parents=True, exist_ok=True)
     report_dir.mkdir(parents=True, exist_ok=True)
+
     figures_dir = report_dir / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
 
@@ -53,7 +60,6 @@ def main():
     print("Valid records:", len(valid))
     print("Rejected records:", len(rejected))
 
-   
     print("\n--- Q2: DATA CLEANING ---")
 
     clean_file, audit_file = processed_news(
@@ -65,7 +71,6 @@ def main():
     print("Cleaned dataset:", clean_file)
     print("Audit log:", audit_file)
 
-    
     print("\n--- Q3: TF-IDF PROFILING ---")
 
     profiler = MalayalamNewsProfiler(clean_file)
@@ -76,15 +81,31 @@ def main():
     print(profiler.summary_report())
     print("Vocabulary size:", len(centroid_result["vocabulary"]))
 
-   
     news_data = pd.read_csv(clean_file, encoding="utf-8-sig")
 
-    
     news_data["word_count"] = news_data["body"].fillna("").apply(
         lambda text: len(malayalam_tokenizer(text))
     )
 
-    
+    print("\n--- ANALYZER EXECUTION ---")
+
+    analysis_result = analyze_high_idf_tokens(news_data)
+
+    print(
+        "Missing Jaccard values:",
+        analysis_result["jaccard_similarity"].isna().sum().sum()
+    )
+
+    keyword_result = rank_category_keywords(centroid_result)
+
+    print(
+        "Jaccard matrix shape:",
+        analysis_result["jaccard_similarity"].shape
+    )
+
+    print("\nTop category keywords:")
+    print(keyword_result["top_keywords"].head())
+
     print("\n--- Q10: ZIPF'S LAW ---")
 
     word_counts = Counter()
@@ -94,21 +115,28 @@ def main():
 
     plotkp(word_counts, figures_dir)
 
-    
     print("\n--- Q11: WORD COUNT DISTRIBUTION ---")
 
     plot_wordcount_boxplot(news_data, figures_dir)
+
+    print("\n--- Q11: JACCARD SIMILARITY HEATMAP ---")
+
+    plot_jaccard_heatmap(
+        analysis_result["jaccard_similarity"],
+        figures_dir
+    )
 
     print("\n--- Q12: INTERACTIVE DASHBOARD ---")
 
     dashboard(
         news_data,
         word_counts,
+        analysis_result["jaccard_similarity"],
+        keyword_result,
         report_dir / "interactive_dashboard.html"
     )
 
-   
-    print(" PIPELINE EXECUTION COMPLETED")
+    print("\nPIPELINE EXECUTION COMPLETED")
 
 
 if __name__ == "__main__":
