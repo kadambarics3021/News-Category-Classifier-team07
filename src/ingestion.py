@@ -4,10 +4,10 @@ from pathlib import Path
 from sklearn.feature_extraction.text import TfidfVectorizer
 import re
 
-MIN_TEXT_LENGTHS = {"title": 2, "category": 2, "body": 20}
+MIN_LENGTH = {"title": 2, "category": 2, "body": 20}
 
 
-def read_news_records(path):
+def read_recs(path):
     """
     Summary:
         Read news articles line by line and validate required text fields.
@@ -30,7 +30,7 @@ def read_news_records(path):
     try:
         with open(path, "rb") as csv_file:
 
-            physical_line_numbers = []
+            physical_nums = []
             def decoded_lines():
                 for line_number, raw_line in enumerate(csv_file, start=1):
                     try:
@@ -42,7 +42,7 @@ def read_news_records(path):
                             "record": {}
                         })
                         continue  
-                    physical_line_numbers.append(line_number)  
+                    physical_nums.append(line_number)  
                     yield decoded
 
             reader = csv.DictReader(decoded_lines())
@@ -61,11 +61,11 @@ def read_news_records(path):
                     f"Missing required columns: {missing_columns}"
                 )
 
-            previous_line_num = reader.line_num
+            previous_num = reader.line_num
 
             for row in reader:
-                line_number = physical_line_numbers[previous_line_num]
-                previous_line_num = reader.line_num
+                line_number = physical_nums[previous_num]
+                previous_num = reader.line_num
                 try:
                     if None in row or any(value is None for value in row.values()):
                         raise ValueError("Truncated or extra CSV fields found.")
@@ -76,7 +76,7 @@ def read_news_records(path):
                     for column in ["title", "category", "body", "source_key"]:
                         value = row.get(column, "")
 
-                        if value is None or len(value.strip()) < MIN_TEXT_LENGTHS.get(column, 1):
+                        if value is None or len(value.strip()) < MIN_LENGTH.get(column, 1):
                             raise ValueError(
                                 f"Column '{column}' is too short."
                             )
@@ -100,7 +100,7 @@ def read_news_records(path):
 
     return valid_records, rejected_records
 
-def export_curated_news(valid_records, rejected_records, output_dir="data/processed"):
+def processed_news(valid_records, rejected_records, output_dir="data/processed"):
     """
     Summary:
         Remove duplicate articles, export unique records, and create an audit log.
@@ -244,7 +244,7 @@ class MalayalamNewsProfiler:
         self.__data = None
         self.__centroids = None
 
-    def load_from_csv(self):
+    def load_csv(self):
         """
         Summary:
             Load news articles from the configured CSV file.
@@ -265,7 +265,7 @@ class MalayalamNewsProfiler:
 
         return self.__data.copy()
 
-    def compute_tfidf_centroids(self, min_df=10):
+    def tfidf_centroids(self, min_df=10):
         """
         Summary:
             Compute average TF-IDF vectors for each news category.
@@ -328,17 +328,17 @@ class MalayalamNewsProfiler:
 if __name__ == "__main__":
     raw_path = "data/raw/kerala_malayalam_news_supervised.csv"
 
-    valid, rejected = read_news_records(raw_path)
+    valid, rejected = read_recs(raw_path)
 
     print("\nQ1 Validation Results:")
     print("Valid records:", len(valid))
     print("Rejected records:", len(rejected))
 
-    clean_file, audit_file = export_curated_news(valid, rejected)
+    clean_file, audit_file = processed_news(valid, rejected)
 
     profiler = MalayalamNewsProfiler(clean_file)
-    profiler.load_from_csv()
-    profiler.compute_tfidf_centroids(min_df=10)
+    profiler.load_csv()
+    profiler.tfidf_centroids(min_df=10)
 
     print("\nQ3 Profiler Results:")
     print(profiler.summary_report())
